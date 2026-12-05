@@ -199,9 +199,15 @@ def test_check_integrity_and_movefiles():
         w.write_record("response", "https://w.atwiki.jp/demo/", b"ok", "text/html",
                        http_head=b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
         w.close()
+        with open(it["data_txt_path"], "w") as fh:
+            fh.write('{"archived": 1}')
         P.CheckIntegrity().process(it)
         P.MoveFiles().process(it)
         assert os.path.exists(it["upload_warc_path"])
+        # _data.txt must be promoted alongside the WARC, not deleted with the
+        # rest of item_dir -- the real ArchiveTeam convention (confirmed from
+        # pastebin-grab/reddit-grab/etc.'s own live source) uploads both.
+        assert os.path.exists(it["upload_data_txt_path"])
         assert not os.path.isdir(it["item_dir"])
     finally:
         shutil.rmtree(tmp)
@@ -224,7 +230,12 @@ def test_pipeline_shape_and_worker():
         if isinstance((t.task if isinstance(t, LimitConcurrent) else t), _TrackerTask)
         and "files" in (t.task if isinstance(t, LimitConcurrent) else t).kwargs
     ]
-    assert len(upload_tasks) == 1 and len(upload_tasks[0].kwargs["files"]) == 1
+    # Two files (the WARC + its _data.txt stats sidecar) in ONE upload task:
+    # confirmed directly from pastebin-grab/reddit-grab/egloos-grab/
+    # github-grab/recroom-grab's own real, live RsyncUpload calls -- the
+    # single-file restriction in seesaw only applies to the unused CurlUpload
+    # fallback.
+    assert len(upload_tasks) == 1 and len(upload_tasks[0].kwargs["files"]) == 2
 
     ai = P.ArchiveItem()
     assert isinstance(ai, P.ExternalProcess)

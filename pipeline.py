@@ -225,6 +225,9 @@ class PrepareDirectories(SimpleTask):
         item["warc_path"] = os.path.join(item_dir, "%s.warc.%s" % (base, ext))
         item["upload_warc_name"] = upload_name
         item["upload_warc_path"] = os.path.join(item["data_dir"], upload_name)
+        item["data_txt_path"] = os.path.join(item_dir, "%s_data.txt" % base)
+        item["upload_data_txt_path"] = os.path.join(
+            item["data_dir"], "%s_data.txt" % base)
 
 
 def _result_summary(done_entry):
@@ -358,7 +361,8 @@ def run_archive_item(item, log=print):
         "bad_item_reasons": item["bad_item_reasons"],
         "results": [_result_summary(d) for d in done],
     }
-    data_path = "%(item_dir)s/%(warc_file_base)s_data.txt" % item
+    data_path = item.get("data_txt_path") or (
+        "%(item_dir)s/%(warc_file_base)s_data.txt" % item)
     with open(data_path, "w", encoding="utf-8") as fh:
         json.dump(manifest, fh, ensure_ascii=False, indent=2)
 
@@ -477,6 +481,20 @@ class MoveFiles(SimpleTask):
         if not os.path.exists(warc_path) or not os.path.getsize(warc_path):
             raise Exception("WARC is empty -- nothing was captured")
         os.rename(warc_path, upload_warc_path)
+        # The real ArchiveTeam convention (confirmed directly from
+        # pastebin-grab/reddit-grab/egloos-grab/github-grab/recroom-grab's own
+        # live source) uploads the WARC AND its `_data.txt` stats sidecar
+        # together, as two files in one RsyncUpload. RsyncUpload (what this
+        # project actually uses) has no single-file restriction; that limit
+        # only applies to seesaw's unused CurlUpload fallback. Promote
+        # `_data.txt` here too, before item_dir is removed, or the per-item
+        # stats this records are lost instead of landing in the real upload.
+        data_txt_path = item.get("data_txt_path") or (
+            "%(item_dir)s/%(warc_file_base)s_data.txt" % item)
+        upload_data_txt_path = item.get("upload_data_txt_path") or (
+            "%(data_dir)s/%(warc_file_base)s_data.txt" % item)
+        if os.path.exists(data_txt_path):
+            os.rename(data_txt_path, upload_data_txt_path)
         shutil.rmtree("%(item_dir)s" % item)
 
 
@@ -546,7 +564,8 @@ if not _IS_WORKER:
                 downloader=downloader,
                 version=VERSION,
                 files=[
-                    ItemInterpolation("%(upload_warc_path)s")
+                    ItemInterpolation("%(upload_warc_path)s"),
+                    ItemInterpolation("%(upload_data_txt_path)s")
                 ],
                 rsync_target_source_path=ItemInterpolation("%(data_dir)s/"),
                 rsync_extra_args=[

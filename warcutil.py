@@ -71,7 +71,7 @@ import time
 import uuid
 import zlib
 
-SOFTWARE = "rpgmakerweb-grab/0.1 (warcutil, no warcio)"
+SOFTWARE = "atwiki-grab/0.1 (warcutil, no warcio)"
 DICTIONARY_API = "https://legacy-api.arpa.li/dictionary"
 
 
