@@ -47,6 +47,9 @@ local function extract_outlinks(text)
   end
 end
 local current_wiki_id = nil
+local url_item = {}
+local aborted_items = {}
+local url_tries = {}
 
 local SKIP_SEGMENTS = {
   "/pedit/", "/editx/", "/editxx/", "/backupx/", "/diffx/",
@@ -56,14 +59,19 @@ local SKIP_SEGMENTS = {
 }
 
 abort_item = function(item)
-  abortgrab = true
   if not item then
     item = item_name
   end
-  if item and not bad_items[item] then
-    io.stdout:write("Aborting item " .. tostring(item) .. ".\n")
-    io.stdout:flush()
-    bad_items[item] = true
+  if item then
+    aborted_items[item] = true
+    if item == item_name then
+      abortgrab = true
+    end
+    if not bad_items[item] then
+      io.stdout:write("Aborting item " .. tostring(item) .. ".\n")
+      io.stdout:flush()
+      bad_items[item] = true
+    end
   end
 end
 
@@ -151,22 +159,31 @@ find_item = function(url)
 end
 
 set_item = function(url)
+  if url_item[url] then
+    local owner = url_item[url]
+    if owner ~= item_name then
+      item_name = owner
+      abortgrab = (aborted_items[owner] == true)
+    end
+    return
+  end
   local found = find_item(url)
   if found then
     item_type = found["type"]
     item_value = found["value"]
     current_wiki_id = found["wiki_id"]
+    url_item[url] = found["raw"]
     if found["raw"] ~= item_name then
-      abortgrab = false
       retry_url = false
       tries = 0
       item_name = found["raw"]
+      abortgrab = (aborted_items[item_name] == true)
       print("Archiving item " .. item_name)
     end
   end
 end
 
-allowed = function(url, parenturl)
+allowed = function(url, parenturl, wid)
   if not url or string.match(url, "^mailto:") or string.match(url, "^javascript:") then
     return false
   end
@@ -178,11 +195,18 @@ allowed = function(url, parenturl)
   if host == "login.atwiki.jp" or should_skip_path(path or "") then
     return false
   end
-  if host == "img.atwiki.jp" and current_wiki_id then
-    return string.sub(path, 1, #current_wiki_id + 2) == "/" .. current_wiki_id .. "/"
+  local wiki_id = wid
+  if not wiki_id and parenturl then
+    wiki_id = string.match(parenturl, "^https?://w%.atwiki%.jp/([A-Za-z0-9_%-]+)")
   end
-  if host == "w.atwiki.jp" and current_wiki_id then
-    if string.sub(path, 1, #current_wiki_id + 2) == "/" .. current_wiki_id .. "/" then
+  if not wiki_id then
+    wiki_id = current_wiki_id
+  end
+  if host == "img.atwiki.jp" and wiki_id then
+    return string.sub(path, 1, #wiki_id + 2) == "/" .. wiki_id .. "/"
+  end
+  if host == "w.atwiki.jp" and wiki_id then
+    if string.sub(path, 1, #wiki_id + 2) == "/" .. wiki_id .. "/" then
       return true
     end
     if string.sub(path, 1, 14) == "/common/_skin/" then
@@ -199,7 +223,9 @@ end
 wget.callbacks.get_urls = function(file, url, is_css, iri)
   local urls = {}
   downloaded[url] = true
-  if abortgrab or not current_wiki_id then
+  local owner = url_item[url] or item_name
+  local wid = string.match(url, "^https?://w%.atwiki%.jp/([A-Za-z0-9_%-]+)") or current_wiki_id
+  if (owner and aborted_items[owner]) or not wid then
     return urls
   end
 
@@ -215,20 +241,20 @@ wget.callbacks.get_urls = function(file, url, is_css, iri)
     end
     seen[u] = true
     addedtolist[u] = true
+    url_item[u] = owner
     table.insert(urls, {url = u})
   end
 
-  local wid = current_wiki_id
   local root_url = "https://w.atwiki.jp/" .. wid .. "/"
   local list_url = "https://w.atwiki.jp/" .. wid .. "/list"
 
-  if item_type == "wiki" and (url == root_url or url == "https://w.atwiki.jp/" .. wid) then
+  if url == root_url or url == "https://w.atwiki.jp/" .. wid then
     queue_url("https://w.atwiki.jp/" .. wid .. "/rss10.xml")
     queue_url("https://w.atwiki.jp/" .. wid .. "/taglist")
     queue_url(list_url)
   end
 
-  if item_type == "wiki" and url == list_url then
+  if url == list_url then
     local last_pp = 1
     for pp in string.gmatch(html, "%?pp=(%d+)") do
       local n = tonumber(pp)
@@ -250,7 +276,7 @@ wget.callbacks.get_urls = function(file, url, is_css, iri)
     extract_outlinks(html)
     for raw in string.gmatch(html, '[sS][rR][cC]=["\']([^"\']+)["\']') do
       local u = normalize_url(raw, url)
-      if u and allowed(u, url) then
+      if u and allowed(u, url, wid) then
         queue_url(u)
       end
     end
@@ -281,8 +307,12 @@ wget.callbacks.write_to_warc = function(url, http_stat)
   local status_code = http_stat["statcode"]
   local url_str = url["url"]
   set_item(url_str)
-  if not item_name then
+  local owner = url_item[url_str] or item_name
+  if not owner then
     abort_item()
+    return false
+  end
+  if aborted_items[owner] then
     return false
   end
 
@@ -303,6 +333,7 @@ wget.callbacks.write_to_warc = function(url, http_stat)
   end
 
   retry_url = false
+  url_tries[url_str] = 0
   return true
 end
 
@@ -317,26 +348,31 @@ wget.callbacks.httploop_result = function(url, err, http_stat)
     return wget.actions.EXIT
   end
   set_item(url_str)
-  if abortgrab then
-    abort_item()
+  local owner = url_item[url_str] or item_name
+  if owner and aborted_items[owner] then
+    abort_item(owner)
     return wget.actions.EXIT
   end
   if retry_url or status_code == 0 or status_code == 429 or status_code >= 500 then
     retry_url = false
-    tries = tries + 1
-    if tries > 5 then
+    local t = (url_tries[url_str] or 0) + 1
+    url_tries[url_str] = t
+    tries = t
+    if t > 5 then
+      url_tries[url_str] = 0
       tries = 0
-      abort_item()
+      abort_item(owner)
       return wget.actions.EXIT
     end
     local sleep_time = math.max(2, math.random(
-      math.floor(math.pow(2, tries - 0.5)),
-      math.floor(math.pow(2, tries))
+      math.floor(math.pow(2, t - 0.5)),
+      math.floor(math.pow(2, t))
     ))
     os.execute("sleep " .. sleep_time)
     return wget.actions.CONTINUE
   end
   downloaded[url_str] = true
+  url_tries[url_str] = 0
   tries = 0
   return wget.actions.NOTHING
 end
