@@ -111,8 +111,11 @@ local function should_skip_path(u)
 end
 
 find_item = function(url)
-  if item_map[url] then
-    local raw = item_map[url]
+  local raw = item_map[url]
+  if not raw and string.sub(url, 1, 12) == "item-name://" then
+    raw = string.sub(url, 13)
+  end
+  if raw then
     local wid, pid = string.match(raw, "^page:([A-Za-z0-9_%-]+):(top)$")
     if wid and pid then
       return {["type"] = "page", ["wiki_id"] = wid, ["value"] = wid .. ":" .. pid, ["raw"] = raw}
@@ -125,14 +128,24 @@ find_item = function(url)
     if wid then
       return {["type"] = "wiki", ["wiki_id"] = wid, ["value"] = wid, ["raw"] = raw}
     end
+    wid, pid = string.match(raw, "^https?://[^/]+/([A-Za-z0-9_%-]+)/pages/(%d+)%.html")
+    if wid and pid then
+      return {["type"] = "page", ["wiki_id"] = wid, ["value"] = wid .. ":" .. pid, ["raw"] = raw}
+    end
+    wid = string.match(raw, "^https?://[^/]+/([A-Za-z0-9_%-]+)/?$")
+    if wid then
+      return {["type"] = "wiki", ["wiki_id"] = wid, ["value"] = wid, ["raw"] = raw}
+    end
   end
-  local wid, pid = string.match(url, "^https?://w%.atwiki%.jp/([A-Za-z0-9_%-]+)/pages/(%d+)%.html")
-  if wid and pid then
-    return {["type"] = "page", ["wiki_id"] = wid, ["value"] = wid .. ":" .. pid, ["raw"] = "page:" .. wid .. ":" .. pid}
-  end
-  wid = string.match(url, "^https?://w%.atwiki%.jp/([A-Za-z0-9_%-]+)/?$")
-  if wid then
-    return {["type"] = "wiki", ["wiki_id"] = wid, ["value"] = wid, ["raw"] = "wiki:" .. wid}
+  if not item_name then
+    local wid, pid = string.match(url, "^https?://w%.atwiki%.jp/([A-Za-z0-9_%-]+)/pages/(%d+)%.html")
+    if wid and pid then
+      return {["type"] = "page", ["wiki_id"] = wid, ["value"] = wid .. ":" .. pid, ["raw"] = "page:" .. wid .. ":" .. pid}
+    end
+    wid = string.match(url, "^https?://w%.atwiki%.jp/([A-Za-z0-9_%-]+)/?$")
+    if wid then
+      return {["type"] = "wiki", ["wiki_id"] = wid, ["value"] = wid, ["raw"] = "wiki:" .. wid}
+    end
   end
   return nil
 end
@@ -231,9 +244,10 @@ wget.callbacks.get_urls = function(file, url, is_css, iri)
     end
   end
 
-  -- Harvest wiki-hosted CSS/images/pub/attach assets
+  -- Harvest wiki-hosted CSS/images/pub/attach assets and outlinks
   local is_html_page = string.match(url, "%.html$") or url == root_url or url == "https://w.atwiki.jp/" .. wid
   if is_html_page then
+    extract_outlinks(html)
     for raw in string.gmatch(html, '[sS][rR][cC]=["\']([^"\']+)["\']') do
       local u = normalize_url(raw, url)
       if u and allowed(u, url) then
