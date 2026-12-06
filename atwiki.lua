@@ -145,15 +145,14 @@ find_item = function(url)
       return {["type"] = "wiki", ["wiki_id"] = wid, ["value"] = wid, ["raw"] = raw}
     end
   end
-  if not item_name then
-    local wid, pid = string.match(url, "^https?://w%.atwiki%.jp/([A-Za-z0-9_%-]+)/pages/(%d+)%.html")
-    if wid and pid then
-      return {["type"] = "page", ["wiki_id"] = wid, ["value"] = wid .. ":" .. pid, ["raw"] = "page:" .. wid .. ":" .. pid}
-    end
-    wid = string.match(url, "^https?://w%.atwiki%.jp/([A-Za-z0-9_%-]+)/?$")
-    if wid then
-      return {["type"] = "wiki", ["wiki_id"] = wid, ["value"] = wid, ["raw"] = "wiki:" .. wid}
-    end
+  -- See newsmth: redirect attribution must run for every URL in a batch.
+  local wid, pid = string.match(url, "^https?://[%w%-%.]*atwiki%.jp/([A-Za-z0-9_%-]+)/pages/(%d+)%.html")
+  if wid and pid then
+    return {["type"] = "page", ["wiki_id"] = wid, ["value"] = wid .. ":" .. pid, ["raw"] = "page:" .. wid .. ":" .. pid}
+  end
+  wid = string.match(url, "^https?://[%w%-%.]*atwiki%.jp/([A-Za-z0-9_%-]+)/?$")
+  if wid then
+    return {["type"] = "wiki", ["wiki_id"] = wid, ["value"] = wid, ["raw"] = "wiki:" .. wid}
   end
   return nil
 end
